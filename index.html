@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>靜界 STILL</title>
+  <meta name="description" content="全台第一個真空管列車路網。概念網站，非真實服務。">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:title" content="靜界 STILL">
+  <meta property="og:description" content="台北到高雄，19 分鐘。概念網站，非真實服務。">
+  <meta property="og:url" content="https://btsai19.github.io/still/">
+  <meta property="og:image" content="https://btsai19.github.io/still/assets/stills/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/plex-tc-light.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    // 先決定動畫版或靜態版，避免載入時版面跳動
+    (function () {
+      var gl = false;
+      try { gl = !!document.createElement('canvas').getContext('webgl2'); } catch (e) {}
+      var still = matchMedia('(prefers-reduced-motion: reduce)').matches || /[?&]static\b/.test(location.search) || location.protocol === 'file:';
+      try { still = still || sessionStorage.getItem('still:static') === '1'; } catch (e) {}
+      if (gl && !still && CSS.supports('height', '1svh')) document.documentElement.classList.add('live', 'booting');
+      // 程式讀不進來或出錯，就改看靜態版，不要停在全黑
+      addEventListener('error', function (e) {
+        var c = document.documentElement.classList;
+        if (e.message && c.contains('booting')) c.remove('live', 'booting');
+      });
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three-0.188.0/three.module.js",
+        "three/addons/": "./vendor/three-0.188.0/addons/"
+      }
+    }
+  </script>
+  <script>
+    // 動畫版要用的檔案一開始就同時下載，不等前一個檔案讀完才發現下一個
+    if (document.documentElement.classList.contains('live')) {
+      var add = function (href, rel, as) {
+        var l = document.createElement('link');
+        l.rel = rel; l.href = href;
+        if (as) { l.as = as; l.crossOrigin = 'anonymous'; }
+        document.head.appendChild(l);
+      };
+      ['three.module', 'three.core', 'addons/lights/RectAreaLightUniformsLib', 'addons/lights/RectAreaLightTexturesLib', 'addons/utils/BufferGeometryUtils', 'addons/geometries/RoundedBoxGeometry'].forEach(function (f) { add('vendor/three-0.188.0/' + f + '.js', 'modulepreload'); });
+      ['studio', 'train', 'tunnel', 'materials', 'interior', 'air', 'launch', 'routes', 'map', 'network', 'warm', 'hull', 'furniture', 'land', 'rock', 'glass', 'sea', 'whale', 'bake'].forEach(function (f) { add('scene/' + f + '.js', 'modulepreload'); });
+      add('assets/map/taiwan.bin', 'preload', 'fetch');
+      // 載入線：讀完幾個檔案就走多少
+      var all = document.head.querySelectorAll('link[rel$="preload"]').length + 8;
+      try {
+        new PerformanceObserver(function () {
+          document.documentElement.style.setProperty('--load', Math.min(1, performance.getEntriesByType('resource').length / all).toFixed(3));
+        }).observe({ type: 'resource', buffered: true });
+      } catch (e) {}
+    }
+  </script>
+  <script src="vendor/gsap-3.15.1/gsap.min.js" defer></script>
+  <script src="vendor/gsap-3.15.1/ScrollTrigger.min.js" defer></script>
+  <script src="app.js" type="module" onerror="document.documentElement.classList.remove('live', 'booting')"></script>
+</head>
+<body>
+  <canvas id="view" aria-hidden="true"></canvas>
+
+  <header class="bar">
+    <a class="brand" href="#top"><span data-brand="zh">靜界</span><span class="latin" data-brand="en">STILL</span></a>
+  </header>
+
+  <main id="top">
+    <section class="scene" id="arrival">
+      <div class="stage">
+        <h1 class="headline">
+          <span class="headline-from">台北到高雄，</span>
+          <span class="headline-time"><span class="num" data-minutes="west:taipei:kaohsiung">19</span>分鐘。</span>
+        </h1>
+        <p class="headline-sub">全台第一個真空管列車路網。</p>
+        <p class="cue" aria-hidden="true">往下滑</p>
+        <img class="still" src="assets/stills/arrival.jpg" alt="列車停在真空管道盡頭，周圍是一圈圈光環。" loading="lazy" width="1600" height="900">
+      </div>
+    </section>
+
+    <section class="scene" id="principle">
+      <div class="stage">
+        <div class="air">
+          <h2 class="air-title">先把空氣抽走。</h2>
+          <p class="air-value"><span class="num">100</span><span class="unit">帕</span></p>
+          <p class="air-note">從一大氣壓，抽到只剩千分之一。</p>
+        </div>
+        <img class="still" src="assets/stills/air.jpg" alt="管道裡的空氣粒子被吸向兩側的光環，列車停在中間。" loading="lazy" width="1600" height="900">
+        <div class="quiet">
+          <p class="quiet-line">時速 <span class="num">1,200</span> 公里的安靜。</p>
+          <p class="quiet-note">真空裡沒有空氣，所以沒有風聲。</p>
+        </div>
+        <div class="float">
+          <h2 class="float-title">再把列車托起。</h2>
+          <p class="float-value"><span class="num">3.0</span><span class="unit">公分</span></p>
+          <p class="float-note">超導磁鐵撐著整節車，<br>和軌道之間什麼都沒有。</p>
+        </div>
+        <svg class="gauge" aria-hidden="true"><path/></svg>
+        <img class="still" src="assets/stills/float.jpg" alt="車底和軌道之間隔著一道細縫，光從縫裡透出來。" loading="lazy" width="1600" height="900">
+      </div>
+    </section>
+
+    <section class="scene" id="anatomy">
+      <div class="stage">
+        <h2 class="anatomy-title">一節車廂，四層。</h2>
+        <img class="still" src="assets/stills/anatomy.jpg" alt="列車側面分解成四層，由上到下是外殼、座艙、磁浮線圈、底盤。" loading="lazy" width="1600" height="900">
+        <ul class="layers" id="layers"></ul>
+      </div>
+    </section>
+
+    <section class="scene" id="cabins">
+      <div class="stage">
+        <div class="classes">
+          <h2 class="classes-title">三種艙等，沒有等級。</h2>
+          <p class="classes-sub">差別在這 20 分鐘怎麼過。</p>
+        </div>
+        <ul class="cabins" id="cabin-list"></ul>
+        <svg class="plumb" aria-hidden="true"><line class="plumb-true"/><line class="plumb-cord"/><path class="plumb-arc"/></svg>
+        <p class="plumb-value" aria-hidden="true"><span class="num">0.0</span>°</p>
+      </div>
+    </section>
+
+    <section class="scene" id="launch">
+      <div class="stage">
+        <div class="launch">
+          <p class="launch-value"><span class="num">1,200</span><span class="unit">公里／小時</span></p>
+          <p class="launch-stats"><span><span class="num" data-stat="s">170</span> 秒</span><span><span class="num" data-stat="km">28.3</span> 公里</span></p>
+          <div class="launch-end">
+            <h2 class="launch-title">快到看起來是靜止的。</h2>
+            <p class="launch-note">每秒經過 <span class="num" data-stat="rings">48</span> 圈光環，連成一道不動的光。</p>
+          </div>
+        </div>
+        <img class="still" src="assets/stills/launch.jpg" alt="管道裡的光環連成一片均勻的光，往深處收成一點。" loading="lazy" width="1600" height="900">
+      </div>
+    </section>
+
+    <section class="scene" id="routes" aria-label="四條路線">
+      <div class="stage">
+        <ol class="routes" id="route-list"></ol>
+        <div class="meeting">
+          <h2 class="meeting-title">整段相遇，<span class="num" data-encounter>0.2</span> 秒。</h2>
+          <p class="meeting-note">牠沒有聽見我們。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="scene" id="map" aria-label="路網圖">
+      <div class="stage">
+        <svg class="iris" aria-hidden="true"><circle/></svg>
+        <div class="atlas">
+          <img class="still" src="assets/stills/map.jpg" alt="從正上方看的立體台灣，中央山脈縱貫全島。" loading="lazy" width="1200" height="1500">
+          <svg class="wires" viewBox="0 0 1200 1500" aria-hidden="true"></svg>
+          <div id="stations" role="group" aria-label="車站"></div>
+        </div>
+        <div class="plan">
+          <h2 class="plan-title">任兩站，<br>最久 <span class="num" data-longest>32</span> 分鐘。</h2>
+          <div class="plan-body">
+            <p class="plan-hint">在地圖上點兩座車站。</p>
+            <div class="slots">
+              <button type="button" class="slot" data-slot="from"><span class="slot-label">起點</span><span class="slot-name">台北</span></button>
+              <button type="button" class="swap" aria-label="對調起點和終點"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M4 10.5H23.5L18 5M24 17.5H4.5L10 23"/></svg></button>
+              <button type="button" class="slot" data-slot="to"><span class="slot-label">終點</span><span class="slot-name">高雄</span></button>
+            </div>
+            <p class="plan-time"><span class="num">19</span><span class="unit">分鐘</span></p>
+            <p class="plan-detail">西線直達，318 公里。</p>
+            <p class="plan-say" aria-live="polite"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="scene" id="book" aria-label="預約首航">
+      <div class="stage">
+        <canvas class="ticket" width="810" height="1260" role="img" aria-label="你的車票"></canvas>
+        <form class="book" novalidate method="dialog">
+          <div class="book-head">
+            <h2 class="book-title">首航，<span class="num" data-depart>09:00</span>。</h2>
+            <p class="book-sub">四條線同時發車。選一個位子，寫上名字。</p>
+          </div>
+          <div class="book-body">
+            <div class="slots">
+              <button type="button" class="slot" data-slot="from"><span class="slot-label">起點</span><span class="slot-name">台北</span></button>
+              <button type="button" class="swap" aria-label="對調起點和終點"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M4 10.5H23.5L18 5M24 17.5H4.5L10 23"/></svg></button>
+              <button type="button" class="slot" data-slot="to"><span class="slot-label">終點</span><span class="slot-name">高雄</span></button>
+            </div>
+            <div class="picker" role="group" aria-label="選一站"></div>
+            <div class="seating">
+              <div class="decks" role="radiogroup" aria-label="艙等"></div>
+              <div class="car"></div>
+            </div>
+            <div class="sign">
+              <label class="who"><span class="who-label">名字</span><input class="who-input" type="text" name="name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" maxlength="24"></label>
+              <button type="submit" class="issue"><i class="issue-fill" aria-hidden="true"></i><span class="issue-text">產生車票</span><svg class="issue-arrow" viewBox="0 0 24 24" aria-hidden="true"><path class="issue-drop" d="M12 3V15M7 10.5L12 15.5L17 10.5"/><path d="M4 16V20.5H20V16"/></svg></button>
+            </div>
+            <p class="book-note" role="status">名字和車票只留在你的瀏覽器，不會送出。</p>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p class="foot-brand"><span data-brand="zh">靜界</span><span class="latin" data-brand="en">STILL</span></p>
+    <p data-brand="legal">概念網站，非真實服務</p>
+  </footer>
+
+  <noscript><p class="notice">這個網站的動畫和數據需要 JavaScript。</p></noscript>
+  <script>
+    if (location.protocol === 'file:') {
+      document.body.insertAdjacentHTML('beforeend', '<p class="notice">直接點開檔案無法載入 3D 模組。請在專案資料夾執行 python3 -m http.server 4173，再打開 http://localhost:4173</p>');
+    }
+  </script>
+</body>
+</html>
