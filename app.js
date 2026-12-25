@@ -79,7 +79,7 @@ const PAPER = {
 const desk = { ...PAPER };
 const booking = createBooking(planner, {
   onChange: (data, what) => desk.change(data, what),
-  onCut: (done) => desk.cut(done),
+  onCut: (done, onPass) => desk.cut(done, onPass),
   onReset: () => desk.reset(),
   onSave: () => desk.save(),
 });
@@ -132,8 +132,8 @@ function recover() {
 }
 
 async function start() {
-  const [THREE, { createRenderer, buildStudio, studioEnvironment, createPost }, { buildTrain }, { buildTunnel }, { ringUniforms, hullUniforms, cabinUniforms, glow, RINGS }, { buildInterior, PLACE, EYE, CUP }, { buildAir, buildBerth, HOVER, SKID, RAIL_X }, { buildLaunch, RING_R }, { buildRoutes, scoreRoutes, ROUTE_STATE, TOUR_LEN }, { buildMap, MAP_STATE }, { CARD, REACH, SOURCE }, { createWarmer }, { settle, waiting }] = await Promise.all([
-    import('three'), import('./scene/studio.js'), import('./scene/train.js'), import('./scene/tunnel.js'), import('./scene/materials.js'), import('./scene/interior.js'), import('./scene/air.js'), import('./scene/launch.js'), import('./scene/routes.js'), import('./scene/map.js'), import('./scene/network.js'), import('./scene/warm.js'), import('./scene/bake.js'),
+  const [THREE, { createRenderer, buildStudio, studioEnvironment, createPost }, { buildTrain }, { buildTunnel }, { ringUniforms, hullUniforms, cabinUniforms, glow, RINGS }, { buildInterior, PLACE, EYE, CUP }, { buildAir, buildBerth, HOVER, SKID, RAIL_X }, { buildLaunch, RING_R }, { buildRoutes, scoreRoutes, ROUTE_STATE, TOUR_LEN }, { buildMap, MAP_STATE }, { CARD, REACH, SOURCE }, { createWarmer }, { settle, waiting }, { PASSES, PRINT_TIME, REST, printAt }] = await Promise.all([
+    import('three'), import('./scene/studio.js'), import('./scene/train.js'), import('./scene/tunnel.js'), import('./scene/materials.js'), import('./scene/interior.js'), import('./scene/air.js'), import('./scene/launch.js'), import('./scene/routes.js'), import('./scene/map.js'), import('./scene/network.js'), import('./scene/warm.js'), import('./scene/bake.js'), import('./scene/printer.js'),
     document.fonts.load('500 40px "Mona Sans"').catch(() => {}),
   ]);
   const { gsap, ScrollTrigger } = window;
@@ -403,11 +403,12 @@ async function start() {
     iris.svg.style.opacity = S.irisOn;
   }
   function drawMap(room) {
+    if (cutting && S.card < 0.97) cutting.progress(1); // 印到一半滑走，直接印好
     map.aim(S, W, H, VH, pointer);
     if (S.trace <= 0) run.own = false;
     const { trip, shown, picking, from, to: end } = planner;
     const minutes = picking ? 0 : (run.own ? run.p : S.trace) * trip.minutes;
-    map.update(S, { trip: shown, minutes, preview: !!picking, from, to: end, W, H, C: VH, ratio: renderer.getPixelRatio(), cut: press.cut, glow: press.glow, bar: press.bar });
+    map.update(S, { trip: shown, minutes, preview: !!picking, from, to: end, W, H, C: VH, ratio: renderer.getPixelRatio(), bar: press.bar });
     post.render(map.scene, map.cam);
     if (room === 9) {
       drawBook();
@@ -447,9 +448,8 @@ async function start() {
   const bookStage = $('#book .stage');
   const bookHead = $('.book-head');
   const bookBody = $('.book-body');
-  // 刻印：cut 是光走到票面的哪裡，glow 是亮度，bar 是頂燈跟著移動多少
-  const RAW = { cut: -100, glow: 0, bar: 0 };
-  const press = { ...RAW };
+  // 印製：t 是走了幾秒（0 還沒印，走完就是印好），bar 是頂燈移動多少
+  const press = { t: 0, bar: 0 };
   const k = phone ? 0.5 : 1;
   const face = Object.assign(document.createElement('canvas'), { width: CARD.w * CARD.px * k, height: CARD.h * CARD.px * k });
   const faceCtx = face.getContext('2d', { willReadFrequently: false });
@@ -480,19 +480,36 @@ async function start() {
   };
   let cutting = null;
   desk.reset = () => {
-    cutting?.kill(); // 刻到一半改內容，整段動畫作廢
+    cutting?.kill(); // 印到一半改內容，整段作廢
+    cutting = null;
     gsap.killTweensOf(press);
-    Object.assign(press, RAW);
+    press.t = press.bar = 0;
+    // 票還在機器裡就先送回來
+    const back = { ...map.press };
+    Object.assign(map.press, REST);
+    if (back.long > 0) {
+      const { feed, near, held, open, long, clip } = back;
+      Object.assign(map.press, { feed, near, held, open, long, clip });
+      const move = { overwrite: 'auto', onUpdate: () => { dirty = true; } };
+      gsap.to(map.press, { ...move, feed: 0, near: 0, held: 0, duration: 0.55, ease: 'power2.inOut' });
+      gsap.to(map.press, { ...move, open: 0, long: 0, duration: 0.3, delay: 0.42, ease: 'power1.in', onStart: () => { map.press.clip = 1000; } });
+    }
     dirty = true;
   };
-  desk.cut = (done) => {
+  desk.cut = (done, onPass) => {
     desk.reset();
-    const redraw = () => { dirty = true; bookBody.style.setProperty('--cut', Math.min(1, Math.max(0, (press.cut - CARD.z0) / CARD.h))); };
-    cutting = gsap.timeline({ onUpdate: redraw, onComplete: () => { press.cut = 100; done(); } })
-      .fromTo(press, { cut: CARD.z0 - 1, glow: 0, bar: -26 }, { cut: CARD.z0 + CARD.h + 1, bar: 22, duration: 2.1, ease: 'sine.inOut' }, 0)
-      .to(press, { glow: 1, duration: 0.2, ease: 'none' }, 0)
-      .to(press, { glow: 0, duration: 0.5, ease: 'power1.in' }, 1.75)
-      .to(press, { bar: 0, duration: 0.7, ease: 'sine.out' }, 2.1);
+    gsap.killTweensOf(map.press);
+    const step = () => {
+      dirty = true;
+      const { no } = printAt(press.t, map.press);
+      if (step.no === no) return;
+      step.no = no;
+      bookBody.style.setProperty('--cut', no / PASSES); // 按鈕的填色也是一道一格
+      if (no) onPass(no, PASSES);
+    };
+    cutting = gsap.timeline({ onUpdate: step, onComplete: () => { cutting = null; printAt(Infinity, map.press); dirty = true; done(); } })
+      .fromTo(press, { t: 0 }, { t: PRINT_TIME, duration: PRINT_TIME, ease: 'none' }, 0)
+      .fromTo(press, { bar: -40 }, { bar: 0, duration: 1.3, ease: 'sine.out', immediateRender: false }, PRINT_TIME - 1.0);
   };
   desk.save = () => {
     gsap.fromTo(press, { bar: -44 }, { bar: 0, duration: 1.1, ease: 'power2.out', overwrite: true, onUpdate: () => { dirty = true; } });

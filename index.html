@@ -52,7 +52,7 @@
         document.head.appendChild(l);
       };
       ['three.module', 'three.core', 'addons/lights/RectAreaLightUniformsLib', 'addons/lights/RectAreaLightTexturesLib', 'addons/utils/BufferGeometryUtils', 'addons/geometries/RoundedBoxGeometry'].forEach(function (f) { add('vendor/three-0.188.0/' + f + '.js', 'modulepreload'); });
-      ['studio', 'train', 'tunnel', 'materials', 'interior', 'air', 'launch', 'routes', 'map', 'network', 'warm', 'hull', 'furniture', 'land', 'rock', 'glass', 'sea', 'whale', 'bake'].forEach(function (f) { add('scene/' + f + '.js', 'modulepreload'); });
+      ['studio', 'train', 'tunnel', 'materials', 'interior', 'air', 'launch', 'routes', 'map', 'network', 'warm', 'hull', 'furniture', 'land', 'rock', 'glass', 'sea', 'whale', 'bake', 'printer'].forEach(function (f) { add('scene/' + f + '.js', 'modulepreload'); });
       add('assets/map/taiwan.bin', 'preload', 'fetch');
       // 載入線：讀完幾個檔案就走多少
       var all = document.head.querySelectorAll('link[rel$="preload"]').length + 8;

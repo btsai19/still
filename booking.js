@@ -26,8 +26,8 @@ function trimName(raw) {
 
 /**
  * onChange(data, what)：票面的內容變了。what 是 'trip'、'seat' 或 'name'
- * onCut(done)：開始刻印，刻完要呼叫 done
- * onReset()：改了內容，回到還沒刻的樣子
+ * onCut(done, onPass)：開始印，每印一道呼叫 onPass(第幾道, 共幾道)，印完呼叫 done
+ * onReset()：改了內容，回到還沒印的樣子
  */
 export function createBooking(planner, view) {
   const $ = (q) => document.querySelector(q);
@@ -54,7 +54,7 @@ export function createBooking(planner, view) {
       return { from: shown?.from ?? planner.from, to: shown?.to ?? planner.to, trip: shown, cabin: B.cabin, seat: B.seat, name: B.name.trim() };
     },
   };
-  let turn = 0;    // 每次刻印的編號，改了內容之後舊的結果就作廢
+  let turn = 0;    // 每次印製的編號，改了內容之後舊的結果就作廢
   let file = null; // 做好的 PNG
 
   const fileName = () => `${BRAND.en}_${STATIONS[planner.from].name}_${STATIONS[planner.to].name}_${CABINS.find((c) => c.id === B.cabin).name}${two(B.seat)}.png`;
@@ -63,8 +63,9 @@ export function createBooking(planner, view) {
     B.state = state;
     button.classList.toggle('cutting', state === 'cutting');
     button.classList.toggle('issued', state === 'issued');
-    label.textContent = state === 'issued' ? '下載車票' : state === 'cutting' ? '刻印中' : '產生車票';
+    label.textContent = state === 'issued' ? '下載車票' : state === 'cutting' ? '印製中' : '產生車票';
     button.setAttribute('aria-busy', String(state === 'cutting'));
+    note.setAttribute('aria-live', state === 'cutting' ? 'off' : 'polite'); // 每一道都念出來太吵
   }
   function changed(what) {
     if (B.state !== 'draft') {
@@ -145,9 +146,9 @@ export function createBooking(planner, view) {
     note.classList.remove('alert');
     try {
       warmUp(B.name);
-      await new Promise((done) => view.onCut(done));
+      await new Promise((done) => view.onCut(done, (no, all) => { if (mine === turn) note.textContent = `第 ${two(no)} 道，共 ${all} 道`; }));
       if (mine !== turn) return;
-      // 光走完才做圖，動畫進行時不搶效能
+      // 印完才做圖，動畫進行時不搶效能
       const blob = await toPNG(await renderTicket(B.data()));
       if (mine !== turn) return;
       file = blob;

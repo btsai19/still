@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { STATIONS } from '../config.js';
 import { bake } from './bake.js';
+import { LINE, REST, buildPrinter } from './printer.js';
 import { CARD, GRID, PLATE, REACH, SOURCE, STILL, TRACKS, place, tripAt } from './network.js';
 
 const deg = THREE.MathUtils.degToRad;
@@ -176,8 +177,12 @@ export function buildMap(renderer, { phone }) {
     tMark: { value: null },    // 票面的字
     uPlate: { value: 0 },
     uInk: { value: 0 },
-    uCut: { value: -100 },     // 刻到哪裡（z）。負很多是還沒刻，正很多是刻完了
-    uGlow: { value: 0 },       // 刻印的光
+    uMode: { value: 0 },       // 0 還沒印，1 印製中，2 印好了
+    uFeed: { value: 0 },       // 票往機器裡退了多少
+    uClip: { value: 1000 },    // 超過這條線就在機器裡
+    uBand: { value: new THREE.Vector4(0, 0, 0, 1) }, // 正在印的那一道：起、訖、印頭在哪、往哪邊走
+    uRise: { value: 0 },       // 山隆起到哪裡
+    uHot: { value: 0 },        // 剛印好的地方還有多亮
     uBar: { value: new THREE.Vector2(0, 0) }, // 頭頂長燈的位置
   };
   const seg = phone ? [204, 240] : [408, 480];
@@ -189,13 +194,25 @@ export function buildMap(renderer, { phone }) {
         uniform sampler2D tRelief;
         varying vec2 vMap;
         varying vec3 vW;
+        #ifdef CARD
+        uniform float uMode, uFeed, uRise;
+        varying float vUp;
+        #endif
         void main() {
           vMap = (position.xz - vec2(${PLATE.x0.toFixed(4)}, ${PLATE.z0.toFixed(4)})) / vec2(${SPAN[0].toFixed(4)}, ${SPAN[1].toFixed(4)});
           vec3 p = position;
           #ifndef FLAT
           p.y = max(0.0, textureLod(tRelief, vMap, 0.0).r);
           #endif
+          #ifdef CARD
+          // 印製中：平的金屬離開印頭之後，山才隆起來
+          vUp = uMode > 0.5 && uMode < 1.5 ? smoothstep(0.0, 7.0, uRise - p.z) : 1.0;
+          p.y *= vUp;
+          #endif
           vW = p;
+          #ifdef CARD
+          p.z += uFeed;
+          #endif
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
       fragmentShader: /* glsl */ `
@@ -207,9 +224,11 @@ export function buildMap(renderer, { phone }) {
         varying vec3 vW;
         const vec2 SPAN = vec2(${SPAN[0].toFixed(4)}, ${SPAN[1].toFixed(4)});
         #ifdef CARD
-        #define LAMP * mix(fade, 1.0, uPlate)
+        #define LAMP * mix(fade, 1.0, uPlate) * made
+        varying float vUp;
         uniform sampler2D tMark;
-        uniform float uPlate, uInk, uCut, uGlow;
+        uniform float uPlate, uInk, uMode, uFeed, uClip, uRise, uHot;
+        uniform vec4 uBand;
         uniform vec2 uBar;
         const vec4 FACE = vec4(${CARD.x0.toFixed(3)}, ${CARD.z0.toFixed(3)}, ${CARD.w.toFixed(1)}, ${CARD.h.toFixed(1)});
         float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -251,7 +270,21 @@ export function buildMap(renderer, { phone }) {
           vec2 s = texture2D(tShade, vMap).rg;
           #endif
           float land = smoothstep(0.44, 0.60, r.a);
+          #ifdef CARD
+          if (vW.z + uFeed > uClip) discard;
+          // done：印頭走過了沒。made：這塊金屬上有沒有東西（還沒印之前先給人看草稿，所以是有）
+          float done = step(1.5, uMode), made = 1.0;
+          if (uMode > 0.5 && uMode < 1.5) {
+            float swept = smoothstep(-0.12, 0.12, (uBand.z - vW.x) * uBand.w);
+            done = made = vW.z < uBand.x ? 1.0 : vW.z < uBand.y ? swept : 0.0;
+          }
+          land *= made;
+          s.g *= made;
+          r.gb *= vUp;
+          vec3 v = normalize(cameraPosition - vW - vec3(0.0, 0.0, uFeed));
+          #else
           vec3 v = normalize(cameraPosition - vW);
+          #endif
           vec3 n = normalize(vec3(-r.g, 1.0, -r.b));
           float ao = s.r * s.r;
           // 刀具一層層銑過留下的細紋，沿著等高線走，遠看會消失
@@ -314,17 +347,23 @@ export function buildMap(renderer, { phone }) {
           vec2 e1 = vec2(1.7 / 1500.0, 0.0), e2 = vec2(0.0, 1.7 / 2400.0);
           vec2 g = vec2(texture2D(tMark, muv + e1).r - texture2D(tMark, muv - e1).r, texture2D(tMark, muv - e2).r - texture2D(tMark, muv + e2).r);
           float shown = smoothstep(0.0, 0.05, uInk * 1.06 - q.y);
-          float done = step(vW.z, uCut);
-          col += (1.0 - done) * m * shown * vec3(0.125, 0.134, 0.142);
+          col += (1.0 - done) * made * m * shown * vec3(0.125, 0.134, 0.142);
           vec3 nt = normalize(vec3(g.x * 0.8, 1.0, g.y * 0.8));
           vec3 raw = vec3(0.27, 0.278, 0.286) + vec3(0.42, 0.43, 0.44) * bar(nt, v, 0.5);
           col = mix(col, raw * (1.0 - 0.45 * clamp(-g.y, 0.0, 1.0)), m * done);
           col += done * clamp(g.y, 0.0, 1.0) * (1.0 - m) * 0.10;
-          if (uGlow > 0.001) {
-            float d = vW.z - uCut;
-            float edgeX = smoothstep(0.0, 0.05, q.x) * smoothstep(1.0, 0.95, q.x);
-            col += vec3(0.86, 0.94, 1.0) * uGlow * (m * done * exp(d * 0.42) * 1.9 + exp(-d * d * 60.0) * (0.55 + 5.0 * m) * edgeX);
-            col += (land * metal * 2.0 + (1.0 - land) * vec3(0.05)) * uGlow * exp(-abs(d) * 0.55) * edgeX;
+          if (uHot > 0.001) {
+            // 剛印好的地方還亮著，離印頭越遠越冷。看得出一道一道的橫紋
+            vec3 white = vec3(0.86, 0.94, 1.0);
+            float dx = vW.x - uBand.z, inBand = step(uBand.x, vW.z) * step(vW.z, uBand.y);
+            float cool = exp(-max(0.0, uRise - vW.z) * 0.16);
+            float weave = 0.72 + 0.28 * sin(vW.z * 19.0);
+            col += white * uHot * done * cool * weave * (m * 1.5 + land * 0.10);
+            col += white * uHot * done * inBand * exp(-abs(dx) * 0.16) * weave * (m * 2.2 + land * 0.20);
+            // 印頭正下方的一條光，和它照亮的金屬
+            col += white * uHot * inBand * exp(-dx * dx * 30.0) * (1.1 + 3.0 * m);
+            float dz = vW.z - (uBand.x + uBand.y) * 0.5;
+            col += (metal * 1.1 + vec3(0.03)) * uHot * step(uBand.x + 0.01, uBand.y) * exp(-dx * dx * 0.022 - dz * dz * 0.045);
           }
           #endif
           col = mix(col, vec3(0.010, 0.0112, 0.0125) * (uKey + uSky), 1.0 - exp(-max(0.0, distance(cameraPosition, vW) - 6.0) * uAir));
@@ -343,14 +382,15 @@ export function buildMap(renderer, { phone }) {
   const top = new THREE.Mesh(patch, landMaterial({ CARD: 1 }));
   const flat = new THREE.Mesh(cardFace(-0.02), landMaterial({ CARD: 1, FLAT: 1 }));
   const side = new THREE.Mesh(cardSide(-0.02), new THREE.ShaderMaterial({
-    uniforms: { uPlate: U.uPlate, uBar: U.uBar },
-    vertexShader: 'attribute float aLit; varying vec3 vN, vW; varying float vLit; void main(){ vN = normal; vW = position; vLit = aLit; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    uniforms: { uPlate: U.uPlate, uBar: U.uBar, uFeed: U.uFeed, uClip: U.uClip },
+    vertexShader: 'uniform float uFeed; attribute float aLit; varying vec3 vN, vW; varying float vLit; void main(){ vN = normal; vW = position; vLit = aLit; gl_Position = projectionMatrix * modelViewMatrix * vec4(position + vec3(0.0, 0.0, uFeed), 1.0); }',
     fragmentShader: /* glsl */ `
       varying vec3 vN, vW;
       varying float vLit;
-      uniform float uPlate;
+      uniform float uPlate, uFeed, uClip;
       uniform vec2 uBar;
       void main() {
+        if (vW.z + uFeed > uClip) discard;
         vec3 n = normalize(vN);
         float key = max(0.0, dot(n, normalize(vec3(0.55, 0.62, 0.45))));
         float lip = smoothstep(0.35, 0.75, n.y);                      // 上緣的倒角接到頂燈
@@ -384,6 +424,7 @@ export function buildMap(renderer, { phone }) {
   for (const [name, arr, size] of [['position', L.pos, 3], ['aDir', L.dir, 3], ['aSide', L.side, 1], ['aKm', L.km, 1], ['aFar', L.far, 1], ['aLine', L.line, 1]]) geo.setAttribute(name, new THREE.Float32BufferAttribute(arr, size));
   geo.setIndex(L.idx);
   const N = {
+    uMode: U.uMode, uFeed: U.uFeed, uBand: U.uBand,
     uSize: { value: new THREE.Vector2(1, 1) },
     uPx: { value: 1 },
     uFront: { value: 0 },
@@ -404,13 +445,16 @@ export function buildMap(renderer, { phone }) {
       attribute vec3 aDir;
       attribute float aSide, aKm, aFar, aLine;
       uniform vec2 uSize;
-      uniform float uPx;
+      uniform float uPx, uFeed;
       uniform vec4 uLeg[4];
       varying float vSide, vKm, vFar;
       varying vec4 vLeg;
+      varying vec2 vXZ;
       void main() {
-        vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        vec4 b = projectionMatrix * modelViewMatrix * vec4(position + normalize(aDir) * 0.05, 1.0);
+        vXZ = position.xz;
+        vec3 at = position + vec3(0.0, 0.0, uFeed);
+        vec4 a = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
+        vec4 b = projectionMatrix * modelViewMatrix * vec4(at + normalize(aDir) * 0.05, 1.0);
         vec2 d = normalize((b.xy / b.w - a.xy / a.w) * uSize);
         a.xy += vec2(-d.y, d.x) * aSide * 5.0 * uPx / uSize * 2.0 * a.w;
         gl_Position = a;
@@ -420,12 +464,16 @@ export function buildMap(renderer, { phone }) {
         vLeg = uLeg[int(aLine + 0.5)];
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uFront, uDim, uPx, uRest;
+      uniform float uFront, uDim, uPx, uRest, uMode, uFeed;
+      uniform vec4 uBand;
       varying float vSide, vKm, vFar;
       varying vec4 vLeg;
+      varying vec2 vXZ;
       float stroke(float w) { return 1.0 - smoothstep(w - 0.6 / uPx, w + 0.6 / uPx, abs(vSide)); }
       void main() {
         float seen = 1.0 - smoothstep(-2.0, 0.0, vFar - uFront);
+        if (vXZ.y + uFeed > ${LINE.toFixed(2)}) seen = 0.0;
+        if (uMode > 0.5 && uMode < 1.5 && (vXZ.y > uBand.y || (vXZ.y > uBand.x && (uBand.z - vXZ.x) * uBand.w < 0.0))) seen = 0.0;
         if (seen <= 0.0) discard;
         // 剛亮起來的那一段最亮
         float head = exp(-max(0.0, uFront - vFar) / 14.0) * step(uFront, ${(REACH.max + 40).toFixed(1)});
@@ -464,7 +512,8 @@ export function buildMap(renderer, { phone }) {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
-  scene.add(ground, card, wires, runner);
+  const printer = buildPrinter();
+  scene.add(ground, card, printer.group, wires, runner);
 
   const cam = new THREE.PerspectiveCamera(28, 1, 0.5, 400);
   const at = Object.fromEntries(Object.entries(STATIONS).map(([id, s]) => [id, place(s.lat, s.lon)]));
@@ -475,23 +524,25 @@ export function buildMap(renderer, { phone }) {
   const from1 = new THREE.Vector3();
   const from2 = new THREE.Vector3();
   /** 從正上方的地圖，退到看見整塊車票。途中壓低一次，讓人看到它的厚度 */
-  function holdCard(k, W, H0, C, wide, pointer) {
+  function holdCard(k, W, H0, C, wide, pointer, { near, held }) {
     const dist1 = cam.position.distanceTo(look);
     from1.copy(cam.position).sub(look).divideScalar(dist1);
     const dip = Math.sin(Math.PI * k) ** 2;
-    const a = deg((wide ? 15 : 9) + pointer.x * 7 + dip * 14);
-    const b = deg((wide ? 13 : 9) + pointer.y * 6 + dip * 34);
+    const a = deg((wide ? 15 : 9) + pointer.x * 7 + dip * 14 - near * 11);
+    const b = deg((wide ? 13 : 9) + pointer.y * 6 + dip * 34 + near * 19);
     from2.set(Math.sin(a) * Math.cos(b), Math.cos(a) * Math.cos(b), Math.sin(b));
-    const tall = wide ? 0.77 : Math.min(0.355 * Math.min(1, H0 / 640), (0.56 * W * (CARD.h / CARD.w)) / H0);
+    const low = wide && H0 < 480; // 手機橫放：讓出頁尾
+    const tall = (wide ? (low ? 0.7 : 0.77) : Math.min(0.355 * Math.min(1, H0 / 640), (0.56 * W * (CARD.h / CARD.w)) / H0)) * mix(mix(1, 0.9, held), wide ? Math.min(1.6, (0.75 * W) / H0) : 1.7, near);
     const dist2 = CARD.h / (2 * TIP * tall);
     const dist = Math.exp(mix(Math.log(dist1), Math.log(dist2), k));
     look.lerp(face, k);
+    look.z += mix(3.3 * held, LINE - (wide ? 9 : 10) - look.z, near); // 印製時看著印頭，印完前連機器一起留在畫面裡
     from1.lerp(from2, k).normalize();
     cam.position.copy(look).addScaledVector(from1, dist);
     cam.up.set(0, 1 - k, -k).normalize();
     cam.near = dist * 0.3;
     cam.far = dist * 2;
-    cam.setViewOffset(W, H0, mix(wide ? -0.165 * W : 0, wide ? -0.222 * W : 0, k), mix(wide ? 0 : 0.158 * H0, wide ? 0.022 * H0 : 0.238 * H0 + Math.max(0, 640 - H0) * 0.14, k), W, C);
+    cam.setViewOffset(W, H0, mix(wide ? -0.165 * W : 0, wide ? -0.222 * W : 0, k), mix(wide ? 0 : 0.158 * H0, wide ? (low ? 0.045 : 0.022) * H0 : 0.238 * H0 + Math.max(0, 640 - H0) * 0.14, k), W, C);
   }
   const mix = THREE.MathUtils.lerp;
 
@@ -523,7 +574,7 @@ export function buildMap(renderer, { phone }) {
       if (wide) cam.setViewOffset(W, H0, -0.165 * W * lift, 0, W, C);
       else cam.setViewOffset(W, H0, 0, 0.158 * H0 * lift, W, C);
       cam.up.set(0, 1, 0);
-      if (S.card > 0) holdCard(S.card, W, H0, C, wide, pointer);
+      if (S.card > 0) holdCard(S.card, W, H0, C, wide, pointer, this.press);
       cam.lookAt(look);
       cam.updateMatrixWorld();
     },
@@ -545,6 +596,7 @@ export function buildMap(renderer, { phone }) {
     card,
     /** 換上新的票面圖樣 */
     engrave(texture) { U.tMark.value = texture; },
+    press: { ...REST }, // 印製到哪裡，由 printAt() 填
     /** 正面拍一張空白的車票，當作下載圖片的底圖 */
     posePlate() {
       const h = CARD.h + (CARD.pad * 2) / CARD.px;
@@ -561,7 +613,8 @@ export function buildMap(renderer, { phone }) {
       cam.updateMatrixWorld();
       U.uLamp.value.forEach((v) => { v.w = 0; });
       U.uInk.value = 0;
-      U.uCut.value = -100;
+      U.uMode.value = U.uFeed.value = 0;
+      U.uClip.value = 1000;
       U.uBar.value.set(face.x - 4, -14);
       wires.visible = runner.visible = false;
     },
@@ -571,15 +624,21 @@ export function buildMap(renderer, { phone }) {
       return [((p.x + 1) / 2) * W, ((1 - p.y) / 2) * C];
     },
     /** trip 是目前的行程，minutes 是走了幾分鐘，lamps 是起訖站的亮度 */
-    update(S, { trip, minutes, preview, from, to, W, H: H0, C, ratio, cut = -100, glow = 0, bar = 0 }) {
+    update(S, { trip, minutes, preview, from, to, W, H: H0, C, ratio, bar = 0 }) {
       const isCard = S.card > 0 || S.plate > 0;
       ground.visible = !isCard;
       card.visible = isCard;
       U.uPlate.value = S.plate;
       U.uInk.value = S.ink;
-      U.uCut.value = cut;
-      U.uGlow.value = glow;
-      U.uBar.value.set(face.x + mix(-14, 4, S.card), mix(-92, -30, S.card) + bar);
+      const q = this.press;
+      U.uMode.value = isCard ? q.mode : 0;
+      U.uFeed.value = isCard ? q.feed : 0;
+      U.uClip.value = q.clip;
+      U.uBand.value.set(q.a, q.b, face.x + q.x, q.way);
+      U.uRise.value = q.rise;
+      U.uHot.value = q.hot;
+      printer.update(isCard ? q : REST);
+      U.uBar.value.set(face.x + mix(-14, 4, S.card), mix(-92, -30, S.card) + bar - U.uFeed.value);
       N.uRest.value = 1 - S.plate;
       const el = deg(mix(2.2, 21, S.dawn));
       const az = deg(mix(82, 32, S.dawn));
